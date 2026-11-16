@@ -98,11 +98,12 @@
                autocomplete="current-password" required>
         <button type="submit">ログイン</button>
       </form>
+      <button id="send-password-link" class="sub-button" type="button">初回パスワード設定・再設定メールを送る</button>
       <p id="message" role="status"></p>
     </section>
 
     <section id="reset-area" hidden>
-      <h2>パスワード再設定</h2>
+      <h2>パスワード設定</h2>
       <p>新しいパスワードを入力してください。</p>
       <form id="reset-form">
         <input id="new-password" type="password"
@@ -195,6 +196,7 @@
 
     let recoveryMode = false;
     let recoveryReady = false;
+    let inviteMode = false;
     let adminCheckSequence = 0;
 
     function showArea(area) {
@@ -230,11 +232,12 @@
     );
 
     if (
-      hashParams.get("type") === "recovery" ||
-      urlParams.get("type") === "recovery" ||
-      urlParams.has("token_hash")
+      ["recovery", "invite"].includes(hashParams.get("type")) ||
+      ["recovery", "invite"].includes(urlParams.get("type")) ||
+      (urlParams.has("token_hash") && ["recovery", "invite"].includes(urlParams.get("type")))
     ) {
       recoveryMode = true;
+      inviteMode = hashParams.get("type") === "invite" || urlParams.get("type") === "invite";
       showArea("reset");
     }
 
@@ -259,18 +262,18 @@
       const tokenHash = urlParams.get("token_hash");
       const tokenType = urlParams.get("type");
 
-      if (tokenHash && tokenType === "recovery") {
+      if (tokenHash && ["recovery", "invite"].includes(tokenType)) {
         recoveryMode = true;
         showArea("reset");
 
         const { error } = await client.auth.verifyOtp({
           token_hash: tokenHash,
-          type: "recovery"
+          type: tokenType
         });
 
         if (error) {
           resetMessage.textContent =
-            "再設定リンクが無効か期限切れです。再送信してください。";
+            "リンクが無効か期限切れです。ログイン画面から設定メールを再送信してください。";
           return;
         }
 
@@ -288,7 +291,7 @@
       if (error) {
         if (recoveryMode) {
           resetMessage.textContent =
-            "再設定リンクを確認できませんでした。再送信してください。";
+            "リンクを確認できませんでした。ログイン画面から設定メールを再送信してください。";
         } else {
           showArea("login");
           message.textContent =
@@ -302,13 +305,41 @@
           recoveryReady = true;
         } else {
           resetMessage.textContent =
-            "再設定リンクが無効か期限切れです。再送信してください。";
+            "リンクが無効か期限切れです。ログイン画面から設定メールを再送信してください。";
         }
         showArea("reset");
       } else {
         showSession(data.session);
       }
     }
+
+    document.getElementById("send-password-link")
+      .addEventListener("click", async function () {
+        const email = document.getElementById("email").value.trim();
+        if (!email || !document.getElementById("email").checkValidity()) {
+          message.textContent = "先にメールアドレスを正しく入力してください。";
+          return;
+        }
+        const button = document.getElementById("send-password-link");
+        button.disabled = true;
+        message.textContent = "設定メールを送信中...";
+        try {
+          const redirectTo = window.location.origin + window.location.pathname;
+          const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
+          if (error) {
+            message.textContent = "メールを送信できませんでした。時間をおいて再試行してください。";
+            console.error("password setup mail failed", error.message);
+            return;
+          }
+          message.style.color = "#176b37";
+          message.textContent = "登録済みのメールアドレス宛てに設定用メールを送信しました。受信トレイをご確認ください。";
+        } catch (error) {
+          message.textContent = "通信エラーが発生しました。";
+          console.error("password setup mail error", error);
+        } finally {
+          button.disabled = false;
+        }
+      });
 
     document.getElementById("login-form")
       .addEventListener("submit", async function (event) {
@@ -387,6 +418,7 @@
 
           recoveryMode = false;
           recoveryReady = false;
+          inviteMode = false;
           document.getElementById("reset-form").reset();
           document.getElementById("login-form").reset();
           showArea("login");
